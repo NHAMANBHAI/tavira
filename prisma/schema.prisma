@@ -1,0 +1,430 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum PlatformRole {
+  NONE
+  PLATFORM_ADMIN
+  SUPER_ADMIN
+}
+
+enum StoreRole {
+  OWNER
+  MANAGER
+  CASHIER
+  PICKER
+  RIDER
+}
+
+enum TenantStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+}
+
+enum TagType {
+  STORE_FRONT
+  FRIDGE_MAGNET
+  SHELF
+  COUNTER
+}
+
+enum OrderChannel {
+  NFC_QR
+  WEB
+  POS
+}
+
+enum OrderStatus {
+  PLACED
+  ACCEPTED
+  PICKING
+  PACKED
+  OUT_FOR_DELIVERY
+  DELIVERED
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  UPI
+  CASH
+  CARD
+  SPLIT
+  KHATA
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  COD_COLLECTED
+  SETTLED
+}
+
+enum PoStatus {
+  DRAFT
+  ORDERED
+  RECEIVED
+  CANCELLED
+}
+
+enum StockMoveType {
+  POS_SALE
+  ONLINE_RESERVE
+  ONLINE_SALE
+  ONLINE_RELEASE
+  GRN_IN
+  ADJUSTMENT
+}
+
+enum ShiftStatus {
+  OPEN
+  CLOSED
+}
+
+model User {
+  id           String       @id @default(cuid())
+  name         String
+  phone        String       @unique
+  email        String?      @unique
+  passwordHash String
+  platformRole PlatformRole @default(NONE)
+  isActive     Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  memberships        StoreMembership[]
+  customerOrders     Order[]           @relation("CustomerOrders")
+  pickedOrders       Order[]           @relation("PickerOrders")
+  riderOrders        Order[]           @relation("RiderOrders")
+  cashierOrders      Order[]           @relation("CashierOrders")
+  cashierShifts      CashierShift[]
+  riderSettlements   RiderSettlement[] @relation("RiderSettlementUser")
+  settledDeliveries  RiderSettlement[] @relation("SettledByUser")
+  stockMovements     StockMovement[]
+}
+
+model Plan {
+  id            String        @id @default(cuid())
+  name          String
+  slug          String        @unique
+  monthlyInr    Decimal       @db.Decimal(10, 2)
+  maxBranches   Int           @default(1)
+  maxStaff      Int           @default(5)
+  hasErp        Boolean       @default(true)
+  hasDelivery   Boolean       @default(true)
+  description   String
+  createdAt     DateTime      @default(now())
+  owners        OwnerTenant[]
+}
+
+model OwnerTenant {
+  id                 String       @id @default(cuid())
+  businessName       String
+  slug               String       @unique
+  gstin              String?
+  ownerPhone         String
+  status             TenantStatus @default(ACTIVE)
+  planId             String
+  plan               Plan         @relation(fields: [planId], references: [id])
+  subscriptionEndsAt DateTime?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  stores         Store[]
+  memberships    StoreMembership[]
+  nfcTags        NfcTag[]
+  suppliers      Supplier[]
+  purchaseOrders PurchaseOrder[]
+  orders         Order[]
+  khatas         CustomerKhata[]
+}
+
+model Store {
+  id               String   @id @default(cuid())
+  ownerId          String
+  owner            OwnerTenant @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name             String
+  slug             String   @unique
+  address          String
+  city             String
+  pincode          String
+  phone            String
+  upiId            String?
+  isOpen           Boolean  @default(true)
+  deliveryFeeInr   Decimal  @default(20) @db.Decimal(10, 2)
+  freeDeliveryAboveInr Decimal @default(499) @db.Decimal(10, 2)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  memberships      StoreMembership[]
+  nfcTags          NfcTag[]
+  products         StoreProduct[]
+  orders           Order[]
+  purchaseOrders   PurchaseOrder[]
+  stockMovements   StockMovement[]
+  cashierShifts    CashierShift[]
+  riderSettlements RiderSettlement[]
+  khatas           CustomerKhata[]
+
+  @@index([ownerId])
+}
+
+model StoreMembership {
+  id        String      @id @default(cuid())
+  userId    String
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ownerId   String
+  owner     OwnerTenant @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  storeId   String?
+  store     Store?      @relation(fields: [storeId], references: [id], onDelete: SetNull)
+  role      StoreRole
+  isActive  Boolean     @default(true)
+  createdAt DateTime    @default(now())
+
+  @@unique([userId, ownerId, storeId, role])
+  @@index([ownerId])
+  @@index([storeId])
+}
+
+model NfcTag {
+  id            String       @id @default(cuid())
+  code          String       @unique
+  tagType       TagType      @default(FRIDGE_MAGNET)
+  label         String
+  aisleFilter   String?
+  ownerId       String?
+  owner         OwnerTenant? @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  storeId       String?
+  store         Store?       @relation(fields: [storeId], references: [id], onDelete: SetNull)
+  scanCount     Int          @default(0)
+  lastScannedAt DateTime?
+  isActive      Boolean      @default(true)
+  createdAt     DateTime     @default(now())
+
+  @@index([ownerId])
+  @@index([storeId])
+}
+
+model MasterProduct {
+  id            String         @id @default(cuid())
+  barcode       String         @unique
+  name          String
+  brand         String
+  category      String
+  unit          String
+  gstRate       Decimal        @default(5) @db.Decimal(5, 2)
+  mrpInr        Decimal        @db.Decimal(10, 2)
+  imageUrl      String?
+  isActive      Boolean        @default(true)
+  createdAt     DateTime       @default(now())
+  storeProducts StoreProduct[]
+
+  @@index([category])
+}
+
+model StoreProduct {
+  id              String         @id @default(cuid())
+  storeId         String
+  store           Store          @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  masterProductId String?
+  masterProduct   MasterProduct? @relation(fields: [masterProductId], references: [id], onDelete: SetNull)
+  barcode         String
+  name            String
+  category        String
+  unit            String
+  aisle           String         @default("A1")
+  mrpInr          Decimal        @db.Decimal(10, 2)
+  sellingPriceInr Decimal        @db.Decimal(10, 2)
+  costPriceInr    Decimal        @db.Decimal(10, 2)
+  gstRate         Decimal        @default(5) @db.Decimal(5, 2)
+  stockQty        Decimal        @default(0) @db.Decimal(10, 3)
+  reservedQty     Decimal        @default(0) @db.Decimal(10, 3)
+  reorderLevel    Decimal        @default(10) @db.Decimal(10, 3)
+  batchNumber     String?
+  expiryDate      DateTime?
+  imageUrl        String?
+  isActive        Boolean        @default(true)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  orderItems         OrderItem[]
+  purchaseOrderItems PurchaseOrderItem[]
+  stockMovements     StockMovement[]
+
+  @@unique([storeId, barcode])
+  @@index([storeId, category])
+}
+
+model Supplier {
+  id             String          @id @default(cuid())
+  ownerId        String
+  owner          OwnerTenant     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name           String
+  phone          String
+  gstin          String?
+  address        String?
+  createdAt      DateTime        @default(now())
+  purchaseOrders PurchaseOrder[]
+
+  @@index([ownerId])
+}
+
+model PurchaseOrder {
+  id           String              @id @default(cuid())
+  ownerId      String
+  owner        OwnerTenant         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  storeId      String
+  store        Store               @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  supplierId   String
+  supplier     Supplier            @relation(fields: [supplierId], references: [id])
+  poNumber     String              @unique
+  status       PoStatus            @default(ORDERED)
+  totalCostInr Decimal             @default(0) @db.Decimal(10, 2)
+  notes        String?
+  createdAt    DateTime            @default(now())
+  receivedAt   DateTime?
+  items        PurchaseOrderItem[]
+
+  @@index([ownerId, storeId])
+}
+
+model PurchaseOrderItem {
+  id              String        @id @default(cuid())
+  purchaseOrderId String
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  storeProductId  String
+  storeProduct    StoreProduct  @relation(fields: [storeProductId], references: [id])
+  productName     String
+  qty             Decimal       @db.Decimal(10, 3)
+  unitCostInr     Decimal       @db.Decimal(10, 2)
+  batchNumber     String?
+  expiryDate      DateTime?
+}
+
+model StockMovement {
+  id              String        @id @default(cuid())
+  storeId         String
+  store           Store         @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  storeProductId  String
+  storeProduct    StoreProduct  @relation(fields: [storeProductId], references: [id], onDelete: Cascade)
+  type            StockMoveType
+  qtyDelta        Decimal       @db.Decimal(10, 3)
+  referenceId     String?
+  note            String?
+  createdByUserId String?
+  createdBy       User?         @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime      @default(now())
+
+  @@index([storeId, createdAt])
+}
+
+model Order {
+  id              String        @id @default(cuid())
+  orderNumber     String        @unique
+  ownerId         String
+  owner           OwnerTenant   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  storeId         String
+  store           Store         @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  channel         OrderChannel  @default(NFC_QR)
+  status          OrderStatus   @default(PLACED)
+  paymentMethod   PaymentMethod @default(UPI)
+  paymentStatus   PaymentStatus @default(PENDING)
+  customerId      String?
+  customer        User?         @relation("CustomerOrders", fields: [customerId], references: [id], onDelete: SetNull)
+  customerName    String
+  customerPhone   String
+  deliveryAddress String?
+  nfcTagCode      String?
+  subtotalInr     Decimal       @db.Decimal(10, 2)
+  gstTotalInr     Decimal       @db.Decimal(10, 2)
+  discountInr     Decimal       @default(0) @db.Decimal(10, 2)
+  deliveryFeeInr  Decimal       @default(0) @db.Decimal(10, 2)
+  totalInr        Decimal       @db.Decimal(10, 2)
+  deliveryOtp     String?
+  bagCount        Int           @default(1)
+  pickerUserId    String?
+  picker          User?         @relation("PickerOrders", fields: [pickerUserId], references: [id], onDelete: SetNull)
+  riderUserId     String?
+  rider           User?         @relation("RiderOrders", fields: [riderUserId], references: [id], onDelete: SetNull)
+  cashierUserId   String?
+  cashier         User?         @relation("CashierOrders", fields: [cashierUserId], references: [id], onDelete: SetNull)
+  notes           String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  deliveredAt     DateTime?
+  items           OrderItem[]
+
+  @@index([ownerId, storeId, status])
+  @@index([riderUserId, status])
+  @@index([customerPhone])
+}
+
+model OrderItem {
+  id             String       @id @default(cuid())
+  orderId        String
+  order          Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  storeProductId String
+  storeProduct   StoreProduct @relation(fields: [storeProductId], references: [id])
+  productName    String
+  unit           String
+  qty            Decimal      @db.Decimal(10, 3)
+  unitPriceInr   Decimal      @db.Decimal(10, 2)
+  gstRate        Decimal      @db.Decimal(5, 2)
+  gstAmountInr   Decimal      @db.Decimal(10, 2)
+  lineTotalInr   Decimal      @db.Decimal(10, 2)
+  pickedQty      Decimal      @default(0) @db.Decimal(10, 3)
+  isUnavailable  Boolean      @default(false)
+  substituteNote String?
+}
+
+model CashierShift {
+  id             String      @id @default(cuid())
+  storeId        String
+  store          Store       @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  cashierUserId  String
+  cashier        User        @relation(fields: [cashierUserId], references: [id])
+  openingCashInr Decimal     @db.Decimal(10, 2)
+  closingCashInr Decimal?    @db.Decimal(10, 2)
+  expectedCashInr Decimal?   @db.Decimal(10, 2)
+  upiTotalInr    Decimal     @default(0) @db.Decimal(10, 2)
+  status         ShiftStatus @default(OPEN)
+  openedAt       DateTime    @default(now())
+  closedAt       DateTime?
+
+  @@index([storeId, status])
+}
+
+model RiderSettlement {
+  id              String   @id @default(cuid())
+  storeId         String
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  riderUserId     String
+  rider           User     @relation("RiderSettlementUser", fields: [riderUserId], references: [id])
+  collectedCodInr Decimal  @db.Decimal(10, 2)
+  settledByUserId String
+  settledBy       User     @relation("SettledByUser", fields: [settledByUserId], references: [id])
+  note            String?
+  settledAt       DateTime @default(now())
+
+  @@index([storeId, riderUserId])
+}
+
+model CustomerKhata {
+  id            String      @id @default(cuid())
+  ownerId       String
+  owner         OwnerTenant @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  storeId       String
+  store         Store       @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  customerPhone String
+  customerName  String
+  balanceDueInr Decimal     @default(0) @db.Decimal(10, 2)
+  updatedAt     DateTime    @updatedAt
+
+  @@unique([storeId, customerPhone])
+}
